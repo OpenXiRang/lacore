@@ -1,25 +1,46 @@
 name: lacore
 version: 0.1.0
-spec: '0.3'
+spec: '2.0'
 kind: ip
+layer: L4
 lang: sv
 identity:
   slug: lacore-xirang
   display_name: LoongArch32R minimal 32-bit core
   category: processor
-  subcategories: [loongarch]
+  subcategories:
+  - loongarch
   maturity: simulated
-  summary: Synthesizable LoongArch32 Reduced minimal processor executing ADDI.W, ADD.W, ST.W, LD.W, and BREAK.
+  summary: Synthesizable LoongArch32 Reduced minimal processor executing ADDI.W, ADD.W,
+    ST.W, LD.W, and BREAK.
 contract:
   version: 1
-  ctrl: { shape: none, aw: 32, dw: 32 }
+  ctrl:
+    shape: none
+    aw: 32
+    dw: 32
+socket:
+  kind: core
+  tier: A
+  iface: MemManager
+  coherent: false
+test:
+  upstream:
+  - name: verify
+    task: verify
+    timeout: 600
 emit:
 - kind: foreign
   lang: sv
   top: lacore_top
-  rtl: [rtl/lacore_top.sv]
-  clock: { port: clk }
-  reset: { port: rst_n, active: low, sync: false }
+  rtl:
+  - rtl/lacore_top.sv
+  clock:
+    port: clk
+  reset:
+    port: rst_n
+    active: low
+    sync: false
   ports:
   - endpoint: status
     kind: physical
@@ -33,8 +54,6 @@ tasks:
     desc: Run Verilator loongarch machine-code execution test
     run: bash htest/verify.sh {{out}}
     timeout: 600
-test:
-  upstream:
-  - { name: verify, task: verify, timeout: 600 }
 targets:
-  foreign: { driver: foreign }
+  foreign:
+    driver: foreign
