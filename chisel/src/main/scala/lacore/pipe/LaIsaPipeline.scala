@@ -1,0 +1,90 @@
+package lacore.pipe
+
+import chisel3._
+import _root_.circt.stage.ChiselStage
+import java.nio.file.{Files, Paths}
+
+/// Clean-room LA64/LA32R instruction-executing pipeline with commit trace.
+class LaIsaPipeline extends Module {
+  val io = IO(new Bundle {
+    val resetVec    = Input(UInt(64.W))
+    val runEn       = Input(Bool())
+    val imemAddr    = Output(UInt(64.W))
+    val imemRdata   = Input(UInt(32.W))
+    val dmemValid   = Output(Bool())
+    val dmemWrite   = Output(Bool())
+    val dmemAddr    = Output(UInt(64.W))
+    val dmemWdata   = Output(UInt(64.W))
+    val dmemRdata   = Input(UInt(64.W))
+    val halted      = Output(Bool())
+    val commitValid = Output(Bool())
+    val commitPc    = Output(UInt(64.W))
+    val commitRd    = Output(UInt(5.W))
+    val commitWdata = Output(UInt(64.W))
+  })
+  val pc = RegInit(0x1c000000L.U(64.W))
+  val booted = RegInit(false.B)
+  val halted = RegInit(false.B)
+  val r = RegInit(VecInit(Seq.fill(32)(0.U(64.W))))
+  val insn = io.imemRdata
+  val rd = insn(4, 0); val rj = insn(9, 5); val rk = insn(14, 10)
+  val rv = (i: UInt) => Mux(i === 0.U, 0.U(64.W), r(i))
+  val rjV = rv(rj); val rkV = rv(rk); val rdV = rv(rd)
+  val si12 = chisel3.util.Cat(Mux(insn(21), chisel3.util.Fill(52, 1.U(1.W)), 0.U(52.W)), insn(21, 10))
+  val ui12 = chisel3.util.Cat(0.U(52.W), insn(21, 10))
+
+  val active = io.runEn && booted && !halted
+  when(!booted && io.runEn) { pc := io.resetVec; booted := true.B }
+
+  val nextPc = WireDefault(pc + 4.U)
+  val wbEn = WireDefault(false.B); val wbD = WireDefault(0.U(64.W))
+  val dVal = WireDefault(false.B); val dWr = WireDefault(false.B)
+  val dAddr = WireDefault(0.U(64.W)); val dWdat = WireDefault(0.U(64.W))
+  val doHalt = WireDefault(false.B)
+
+  when(insn(31, 15) === "b00000000001010100".U) { doHalt := true.B }                              // BREAK
+  .elsewhen(insn(31, 22) === "b0000001010".U) { wbEn := true.B; wbD := rjV + si12 }                // ADDI.W
+  .elsewhen(insn(31, 22) === "b0000001011".U) { wbEn := true.B; wbD := rjV + si12 }                // ADDI.D
+  .elsewhen(insn(31, 22) === "b0000001110".U) { wbEn := true.B; wbD := rjV | ui12 }                // ORI
+  .elsewhen(insn(31, 22) === "b0000001101".U) { wbEn := true.B; wbD := rjV & ui12 }                // ANDI
+  .elsewhen(insn(31, 25) === "b0001010".U) {                                                       // LU12I.W
+    val si20 = chisel3.util.Cat(Mux(insn(24), chisel3.util.Fill(32, 1.U(1.W)), 0.U(32.W)), insn(24, 5), 0.U(12.W))
+    wbEn := true.B; wbD := si20
+  }.elsewhen(insn(31, 15) === "b00000000000100000".U) { wbEn := true.B; wbD := rjV + rkV }         // ADD.W
+  .elsewhen(insn(31, 15) === "b00000000000100001".U) { wbEn := true.B; wbD := rjV + rkV }          // ADD.D
+  .elsewhen(insn(31, 15) === "b00000000000100011".U) { wbEn := true.B; wbD := rjV - rkV }          // SUB.D
+  .elsewhen(insn(31, 15) === "b00000000000101001".U) { wbEn := true.B; wbD := rjV & rkV }          // AND
+  .elsewhen(insn(31, 15) === "b00000000000101010".U) { wbEn := true.B; wbD := rjV | rkV }          // OR
+  .elsewhen(insn(31, 15) === "b00000000000101011".U) { wbEn := true.B; wbD := rjV ^ rkV }          // XOR
+  .elsewhen(insn(31, 15) === "b00000000000111011".U) { wbEn := true.B; wbD := (rjV * rkV)(63, 0) } // MUL.D
+  .elsewhen(insn(31, 22) === "b0010100111".U) {                                                    // ST.D
+    dVal := active; dWr := true.B; dAddr := rjV + si12; dWdat := rdV
+  }.elsewhen(insn(31, 22) === "b0010100011".U) {                                                   // LD.D
+    dVal := active; dAddr := rjV + si12; wbEn := true.B; wbD := io.dmemRdata
+  }.elsewhen(insn(31, 26) === "b010110".U) {                                                       // BEQ
+    val off = chisel3.util.Cat(Mux(insn(25), chisel3.util.Fill(46, 1.U(1.W)), 0.U(46.W)), insn(25, 10), 0.U(2.W))
+    when(rjV === rdV) { nextPc := pc + off }
+  }.elsewhen(insn(31, 26) === "b010111".U) {                                                       // BNE
+    val off = chisel3.util.Cat(Mux(insn(25), chisel3.util.Fill(46, 1.U(1.W)), 0.U(46.W)), insn(25, 10), 0.U(2.W))
+    when(rjV =/= rdV) { nextPc := pc + off }
+  }
+
+  when(active) {
+    when(doHalt) { halted := true.B }
+    .otherwise { pc := nextPc; when(wbEn && rd =/= 0.U) { r(rd) := wbD } }
+  }
+  io.imemAddr := pc; io.dmemValid := dVal; io.dmemWrite := dWr; io.dmemAddr := dAddr; io.dmemWdata := dWdat
+  io.halted := halted; io.commitValid := active && !doHalt; io.commitPc := pc
+  io.commitRd := Mux(wbEn, rd, 0.U); io.commitWdata := Mux(wbEn && rd =/= 0.U, wbD, 0.U)
+}
+
+object GenLaIsaPipeline extends App {
+  val outDir = if (args.nonEmpty) args(0) else "../rtl"
+  Files.createDirectories(Paths.get(outDir))
+  val sv = ChiselStage.emitSystemVerilog(
+    new LaIsaPipeline,
+    firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info", "--lowering-options=disallowLocalVariables,disallowPackedArrays", "-disable-layers=Verification")
+  )
+  val clean = sv.linesIterator.filterNot(_.contains("layers-")).mkString("\n") + "\n"
+  Files.writeString(Paths.get(outDir, "LaIsaPipeline.sv"), clean)
+}
