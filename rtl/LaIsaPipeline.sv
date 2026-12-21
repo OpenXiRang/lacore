@@ -15,7 +15,19 @@ module LaIsaPipeline(
                 io_commitValid,
   output [63:0] io_commitPc,
   output [4:0]  io_commitRd,
-  output [63:0] io_commitWdata
+  output [63:0] io_commitWdata,
+  input         io_timerIrq,
+  input  [63:0] io_trapVecIn,
+  input         io_mmuEn,
+                io_tlbWrValid,
+  input  [1:0]  io_tlbWrIdx,
+  input  [51:0] io_tlbWrVpn,
+                io_tlbWrPpn,
+  input         io_tlbWrRo,
+  output [1:0]  io_privLevel,
+  output        io_trapValid,
+  output [7:0]  io_trapCause,
+  output [63:0] io_epcOut
 );
 
   reg  [63:0] pc;
@@ -53,6 +65,27 @@ module LaIsaPipeline(
   reg  [63:0] r_29;
   reg  [63:0] r_30;
   reg  [63:0] r_31;
+  reg  [1:0]  plv;
+  reg  [63:0] era;
+  reg  [7:0]  estat;
+  reg  [1:0]  savedPlv;
+  reg         inHandler;
+  reg         tlbV_0;
+  reg         tlbV_1;
+  reg         tlbV_2;
+  reg         tlbV_3;
+  reg  [51:0] tlbVpn_0;
+  reg  [51:0] tlbVpn_1;
+  reg  [51:0] tlbVpn_2;
+  reg  [51:0] tlbVpn_3;
+  reg  [51:0] tlbPpn_0;
+  reg  [51:0] tlbPpn_1;
+  reg  [51:0] tlbPpn_2;
+  reg  [51:0] tlbPpn_3;
+  reg         tlbRo_0;
+  reg         tlbRo_1;
+  reg         tlbRo_2;
+  reg         tlbRo_3;
   reg  [63:0] casez_tmp;
   always_comb begin
     casez (io_imemRdata[9:5])
@@ -265,59 +298,92 @@ module LaIsaPipeline(
   wire [63:0] ui12 = {52'h0, io_imemRdata[21:10]};
   wire        active = io_runEn & booted & ~halted;
   wire        doHalt = io_imemRdata[31:15] == 17'h54;
-  wire        _GEN = io_imemRdata[31:22] == 10'hA;
-  wire [63:0] _GEN_0 = {{52{io_imemRdata[21]}}, io_imemRdata[21:10]};
-  wire        _GEN_1 = io_imemRdata[31:22] == 10'hB;
-  wire        _GEN_2 = io_imemRdata[31:22] == 10'hE;
-  wire        _GEN_3 = io_imemRdata[31:22] == 10'hD;
-  wire        _GEN_4 = io_imemRdata[31:25] == 7'hA;
-  wire        _GEN_5 = io_imemRdata[31:15] == 17'h20;
-  wire        _GEN_6 = io_imemRdata[31:15] == 17'h21;
-  wire        _GEN_7 = io_imemRdata[31:15] == 17'h23;
-  wire        _GEN_8 = io_imemRdata[31:15] == 17'h29;
-  wire        _GEN_9 = io_imemRdata[31:15] == 17'h2A;
-  wire        _GEN_10 = io_imemRdata[31:15] == 17'h2B;
-  wire        _GEN_11 = io_imemRdata[31:15] == 17'h3B;
-  wire        _GEN_12 = io_imemRdata[31:22] == 10'hA7;
-  wire        _GEN_13 =
-    _GEN | _GEN_1 | _GEN_2 | _GEN_3 | _GEN_4 | _GEN_5 | _GEN_6 | _GEN_7 | _GEN_8 | _GEN_9
-    | _GEN_10 | _GEN_11;
-  wire        _GEN_14 = doHalt | _GEN_13;
-  wire        _GEN_15 = io_imemRdata[31:22] == 10'hA3;
-  wire        _GEN_16 = _GEN_12 | _GEN_15;
-  wire        wbEn = ~doHalt & (_GEN_13 | ~_GEN_12 & _GEN_15);
-  wire [63:0] _GEN_17 =
-    _GEN
-      ? rjV + _GEN_0
-      : _GEN_1
-          ? rjV + _GEN_0
-          : _GEN_2
+  wire        _GEN = io_imemRdata[31:15] == 17'h56;
+  wire        isSyscall = ~doHalt & _GEN;
+  wire        _GEN_0 = io_imemRdata == 32'h6483800;
+  wire        isErtn = ~(doHalt | _GEN) & _GEN_0;
+  wire        _GEN_1 = io_imemRdata[31:22] == 10'hA;
+  wire [63:0] _GEN_2 = {{52{io_imemRdata[21]}}, io_imemRdata[21:10]};
+  wire        _GEN_3 = io_imemRdata[31:22] == 10'hB;
+  wire        _GEN_4 = io_imemRdata[31:22] == 10'hE;
+  wire        _GEN_5 = io_imemRdata[31:22] == 10'hD;
+  wire        _GEN_6 = io_imemRdata[31:25] == 7'hA;
+  wire        _GEN_7 = io_imemRdata[31:15] == 17'h20;
+  wire        _GEN_8 = io_imemRdata[31:15] == 17'h21;
+  wire        _GEN_9 = io_imemRdata[31:15] == 17'h23;
+  wire        _GEN_10 = io_imemRdata[31:15] == 17'h29;
+  wire        _GEN_11 = io_imemRdata[31:15] == 17'h2A;
+  wire        _GEN_12 = io_imemRdata[31:15] == 17'h2B;
+  wire        _GEN_13 = io_imemRdata[31:15] == 17'h3B;
+  wire        _GEN_14 = io_imemRdata[31:22] == 10'hA7;
+  wire        _GEN_15 =
+    _GEN_1 | _GEN_3 | _GEN_4 | _GEN_5 | _GEN_6 | _GEN_7 | _GEN_8 | _GEN_9 | _GEN_10
+    | _GEN_11 | _GEN_12 | _GEN_13;
+  wire        _GEN_16 = doHalt | _GEN | _GEN_0 | _GEN_15;
+  wire        dWr = ~_GEN_16 & _GEN_14;
+  wire        _GEN_17 = io_imemRdata[31:22] == 10'hA3;
+  wire        _GEN_18 = _GEN_14 | _GEN_17;
+  wire        dVal = ~_GEN_16 & _GEN_18 & active;
+  wire [63:0] dAddr =
+    _GEN_16 ? 64'h0 : _GEN_14 ? rjV + _GEN_2 : _GEN_17 ? rjV + _GEN_2 : 64'h0;
+  wire        _GEN_19 = doHalt | _GEN | _GEN_0;
+  wire        wbEn = ~_GEN_19 & (_GEN_15 | ~_GEN_14 & _GEN_17);
+  wire [63:0] _GEN_20 =
+    _GEN_1
+      ? rjV + _GEN_2
+      : _GEN_3
+          ? rjV + _GEN_2
+          : _GEN_4
               ? rjV | ui12
-              : _GEN_3
+              : _GEN_5
                   ? rjV & ui12
-                  : _GEN_4
+                  : _GEN_6
                       ? {{32{io_imemRdata[24]}}, io_imemRdata[24:5], 12'h0}
-                      : _GEN_5
+                      : _GEN_7
                           ? rjV + rkV
-                          : _GEN_6
+                          : _GEN_8
                               ? rjV + rkV
-                              : _GEN_7
+                              : _GEN_9
                                   ? rjV - rkV
-                                  : _GEN_8
+                                  : _GEN_10
                                       ? rjV & rkV
-                                      : _GEN_9
+                                      : _GEN_11
                                           ? rjV | rkV
-                                          : _GEN_10
+                                          : _GEN_12
                                               ? rjV ^ rkV
-                                              : _GEN_11
+                                              : _GEN_13
                                                   ? rjV * rkV
-                                                  : _GEN_12 | ~_GEN_15
+                                                  : _GEN_14 | ~_GEN_17
                                                       ? 64'h0
                                                       : io_dmemRdata;
-  wire [63:0] _nextPc_T = pc + 64'h4;
-  wire        _GEN_18 = rjV == ((|(io_imemRdata[4:0])) ? casez_tmp_1 : 64'h0);
-  wire        _GEN_19 = ~booted & io_runEn;
-  wire        _GEN_20 = wbEn & (|(io_imemRdata[4:0]));
+  wire        hits_0 = tlbV_0 & tlbVpn_0 == dAddr[63:12];
+  wire        hits_1 = tlbV_1 & tlbVpn_1 == dAddr[63:12];
+  wire        hits_2 = tlbV_2 & tlbVpn_2 == dAddr[63:12];
+  wire        hits_3 = tlbV_3 & tlbVpn_3 == dAddr[63:12];
+  wire        tlbHit = hits_0 | hits_1 | hits_2 | hits_3;
+  wire        _pfRo_T = io_mmuEn & dVal;
+  wire        pfUnmapped = _pfRo_T & ~tlbHit;
+  wire        pfRo =
+    _pfRo_T & tlbHit & dWr
+    & (hits_0 & tlbRo_0 | hits_1 & tlbRo_1 | hits_2 & tlbRo_2 | hits_3 & tlbRo_3);
+  wire        _io_commitValid_T = io_imemRdata[31:15] != 17'h54;
+  wire        takeIrq =
+    active & _io_commitValid_T & ~isErtn & io_timerIrq & ~inHandler & (|io_trapVecIn);
+  wire        takeTrap =
+    active & _io_commitValid_T & (takeIrq | isSyscall | pfUnmapped | pfRo)
+    & (|io_trapVecIn);
+  wire [7:0]  causeW = takeIrq ? 8'h7 : pfUnmapped ? 8'h2 : {6'h0, pfRo, 1'h1};
+  wire        _GEN_21 = rjV == ((|(io_imemRdata[4:0])) ? casez_tmp_1 : 64'h0);
+  wire        _GEN_22 = io_tlbWrValid & io_tlbWrIdx == 2'h0;
+  wire        _GEN_23 = io_tlbWrValid & io_tlbWrIdx == 2'h1;
+  wire        _GEN_24 = io_tlbWrValid & io_tlbWrIdx == 2'h2;
+  wire        _GEN_25 = io_tlbWrValid & (&io_tlbWrIdx);
+  wire        _GEN_26 = ~booted & io_runEn;
+  wire [63:0] _era_T = pc + 64'h4;
+  wire [63:0] wbD = _GEN_19 ? 64'h0 : _GEN_20;
+  wire        _GEN_27 = ~active | doHalt;
+  wire        _GEN_28 = wbEn & (|(io_imemRdata[4:0]));
+  wire        _GEN_29 = doHalt | takeTrap | isErtn;
   always @(posedge clock) begin
     if (reset) begin
       pc <= 64'h1C000000;
@@ -355,167 +421,243 @@ module LaIsaPipeline(
       r_29 <= 64'h0;
       r_30 <= 64'h0;
       r_31 <= 64'h0;
+      plv <= 2'h3;
+      era <= 64'h0;
+      estat <= 8'h0;
+      savedPlv <= 2'h3;
+      inHandler <= 1'h0;
+      tlbV_0 <= 1'h0;
+      tlbV_1 <= 1'h0;
+      tlbV_2 <= 1'h0;
+      tlbV_3 <= 1'h0;
+      tlbVpn_0 <= 52'h0;
+      tlbVpn_1 <= 52'h0;
+      tlbVpn_2 <= 52'h0;
+      tlbVpn_3 <= 52'h0;
+      tlbPpn_0 <= 52'h0;
+      tlbPpn_1 <= 52'h0;
+      tlbPpn_2 <= 52'h0;
+      tlbPpn_3 <= 52'h0;
+      tlbRo_0 <= 1'h0;
+      tlbRo_1 <= 1'h0;
+      tlbRo_2 <= 1'h0;
+      tlbRo_3 <= 1'h0;
     end
     else begin
-      if (~active | doHalt) begin
-        if (_GEN_19)
+      if (_GEN_27) begin
+        if (_GEN_26)
           pc <= io_resetVec;
       end
       else
         pc <=
-          doHalt | _GEN | _GEN_1 | _GEN_2 | _GEN_3 | _GEN_4 | _GEN_5 | _GEN_6 | _GEN_7
-          | _GEN_8 | _GEN_9 | _GEN_10 | _GEN_11 | _GEN_16
-            ? _nextPc_T
-            : io_imemRdata[31:26] == 6'h16
-                ? (_GEN_18
-                     ? pc + {{46{io_imemRdata[25]}}, io_imemRdata[25:10], 2'h0}
-                     : _nextPc_T)
-                : io_imemRdata[31:26] != 6'h17 | _GEN_18
-                    ? _nextPc_T
-                    : pc + {{46{io_imemRdata[25]}}, io_imemRdata[25:10], 2'h0};
-      booted <= _GEN_19 | booted;
+          takeTrap
+            ? io_trapVecIn
+            : isErtn
+                ? era
+                : doHalt | _GEN | _GEN_0 | _GEN_1 | _GEN_3 | _GEN_4 | _GEN_5 | _GEN_6
+                  | _GEN_7 | _GEN_8 | _GEN_9 | _GEN_10 | _GEN_11 | _GEN_12 | _GEN_13
+                  | _GEN_18
+                    ? _era_T
+                    : io_imemRdata[31:26] == 6'h16
+                        ? (_GEN_21
+                             ? pc + {{46{io_imemRdata[25]}}, io_imemRdata[25:10], 2'h0}
+                             : _era_T)
+                        : io_imemRdata[31:26] != 6'h17 | _GEN_21
+                            ? _era_T
+                            : pc + {{46{io_imemRdata[25]}}, io_imemRdata[25:10], 2'h0};
+      booted <= _GEN_26 | booted;
       halted <= active & doHalt | halted;
-      if (~active | doHalt | ~(_GEN_20 & ~(|(io_imemRdata[4:0])))) begin
+      if (~active | _GEN_29 | ~(_GEN_28 & ~(|(io_imemRdata[4:0])))) begin
       end
       else
-        r_0 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h1)) begin
+        r_0 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h1)) begin
       end
       else
-        r_1 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h2)) begin
+        r_1 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h2)) begin
       end
       else
-        r_2 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h3)) begin
+        r_2 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h3)) begin
       end
       else
-        r_3 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h4)) begin
+        r_3 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h4)) begin
       end
       else
-        r_4 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h5)) begin
+        r_4 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h5)) begin
       end
       else
-        r_5 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h6)) begin
+        r_5 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h6)) begin
       end
       else
-        r_6 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h7)) begin
+        r_6 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h7)) begin
       end
       else
-        r_7 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h8)) begin
+        r_7 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h8)) begin
       end
       else
-        r_8 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h9)) begin
+        r_8 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h9)) begin
       end
       else
-        r_9 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'hA)) begin
+        r_9 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'hA)) begin
       end
       else
-        r_10 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'hB)) begin
+        r_10 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'hB)) begin
       end
       else
-        r_11 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'hC)) begin
+        r_11 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'hC)) begin
       end
       else
-        r_12 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'hD)) begin
+        r_12 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'hD)) begin
       end
       else
-        r_13 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'hE)) begin
+        r_13 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'hE)) begin
       end
       else
-        r_14 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'hF)) begin
+        r_14 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'hF)) begin
       end
       else
-        r_15 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h10)) begin
+        r_15 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h10)) begin
       end
       else
-        r_16 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h11)) begin
+        r_16 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h11)) begin
       end
       else
-        r_17 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h12)) begin
+        r_17 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h12)) begin
       end
       else
-        r_18 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h13)) begin
+        r_18 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h13)) begin
       end
       else
-        r_19 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h14)) begin
+        r_19 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h14)) begin
       end
       else
-        r_20 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h15)) begin
+        r_20 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h15)) begin
       end
       else
-        r_21 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h16)) begin
+        r_21 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h16)) begin
       end
       else
-        r_22 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h17)) begin
+        r_22 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h17)) begin
       end
       else
-        r_23 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h18)) begin
+        r_23 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h18)) begin
       end
       else
-        r_24 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h19)) begin
+        r_24 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h19)) begin
       end
       else
-        r_25 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h1A)) begin
+        r_25 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h1A)) begin
       end
       else
-        r_26 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h1B)) begin
+        r_26 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h1B)) begin
       end
       else
-        r_27 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h1C)) begin
+        r_27 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h1C)) begin
       end
       else
-        r_28 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h1D)) begin
+        r_28 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h1D)) begin
       end
       else
-        r_29 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & io_imemRdata[4:0] == 5'h1E)) begin
+        r_29 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & io_imemRdata[4:0] == 5'h1E)) begin
       end
       else
-        r_30 <= _GEN_17;
-      if (~active | doHalt | ~(_GEN_20 & (&(io_imemRdata[4:0])))) begin
+        r_30 <= wbD;
+      if (~active | _GEN_29 | ~(_GEN_28 & (&(io_imemRdata[4:0])))) begin
       end
       else
-        r_31 <= _GEN_17;
+        r_31 <= wbD;
+      if (_GEN_27) begin
+      end
+      else if (takeTrap)
+        plv <= 2'h0;
+      else if (isErtn)
+        plv <= savedPlv;
+      if (~active | doHalt | ~takeTrap) begin
+      end
+      else begin
+        era <= isSyscall ? _era_T : pc;
+        estat <= causeW;
+        savedPlv <= plv;
+      end
+      if (_GEN_27) begin
+      end
+      else
+        inHandler <= takeTrap | ~isErtn & inHandler;
+      tlbV_0 <= _GEN_22 | tlbV_0;
+      tlbV_1 <= _GEN_23 | tlbV_1;
+      tlbV_2 <= _GEN_24 | tlbV_2;
+      tlbV_3 <= _GEN_25 | tlbV_3;
+      if (_GEN_22) begin
+        tlbVpn_0 <= io_tlbWrVpn;
+        tlbPpn_0 <= io_tlbWrPpn;
+        tlbRo_0 <= io_tlbWrRo;
+      end
+      if (_GEN_23) begin
+        tlbVpn_1 <= io_tlbWrVpn;
+        tlbPpn_1 <= io_tlbWrPpn;
+        tlbRo_1 <= io_tlbWrRo;
+      end
+      if (_GEN_24) begin
+        tlbVpn_2 <= io_tlbWrVpn;
+        tlbPpn_2 <= io_tlbWrPpn;
+        tlbRo_2 <= io_tlbWrRo;
+      end
+      if (_GEN_25) begin
+        tlbVpn_3 <= io_tlbWrVpn;
+        tlbPpn_3 <= io_tlbWrPpn;
+        tlbRo_3 <= io_tlbWrRo;
+      end
     end
   end // always @(posedge)
   assign io_imemAddr = pc;
-  assign io_dmemValid = ~_GEN_14 & _GEN_16 & active;
-  assign io_dmemWrite = ~_GEN_14 & _GEN_12;
+  assign io_dmemValid = dVal & ~pfUnmapped & ~pfRo;
+  assign io_dmemWrite = dWr & ~pfUnmapped & ~pfRo;
   assign io_dmemAddr =
-    _GEN_14 ? 64'h0 : _GEN_12 ? rjV + _GEN_0 : _GEN_15 ? rjV + _GEN_0 : 64'h0;
+    io_mmuEn
+      ? {(hits_0 ? tlbPpn_0 : 52'h0) | (hits_1 ? tlbPpn_1 : 52'h0)
+           | (hits_2 ? tlbPpn_2 : 52'h0) | (hits_3 ? tlbPpn_3 : 52'h0),
+         dAddr[11:0]}
+      : dAddr;
   assign io_dmemWdata =
-    _GEN_14 | ~(_GEN_12 & (|(io_imemRdata[4:0]))) ? 64'h0 : casez_tmp_1;
+    _GEN_16 | ~(_GEN_14 & (|(io_imemRdata[4:0]))) ? 64'h0 : casez_tmp_1;
   assign io_halted = halted;
-  assign io_commitValid = active & io_imemRdata[31:15] != 17'h54;
+  assign io_commitValid = active & _io_commitValid_T & ~takeTrap;
   assign io_commitPc = pc;
-  assign io_commitRd = wbEn ? io_imemRdata[4:0] : 5'h0;
-  assign io_commitWdata = ~(wbEn & (|(io_imemRdata[4:0]))) | doHalt ? 64'h0 : _GEN_17;
+  assign io_commitRd = wbEn & ~takeTrap ? io_imemRdata[4:0] : 5'h0;
+  assign io_commitWdata =
+    ~(wbEn & (|(io_imemRdata[4:0])) & ~takeTrap) | _GEN_19 ? 64'h0 : _GEN_20;
+  assign io_privLevel = plv;
+  assign io_trapValid = takeTrap;
+  assign io_trapCause = takeTrap ? causeW : estat;
+  assign io_epcOut = era;
 endmodule
 
