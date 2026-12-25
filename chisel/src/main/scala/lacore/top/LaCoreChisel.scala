@@ -50,6 +50,8 @@ object GenLaCore extends App {
     new LaCoreChisel(LaConfig.la64),
     firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info", "--lowering-options=disallowLocalVariables,disallowPackedArrays", "-disable-layers=Verification")
   )
-  val clean = sv.linesIterator.filterNot(_.contains("layers-")).mkString("\n") + "\n"
+  val clean = "/* verilator lint_off DECLFILENAME */\n/* verilator lint_off UNUSEDSIGNAL */\n" +
+    sv.linesIterator.filterNot(_.contains("layers-")).mkString("\n") +
+    "\n/* verilator lint_on UNUSEDSIGNAL */\n/* verilator lint_on DECLFILENAME */\n"
   Files.writeString(Paths.get(outDir, "LaCoreChisel.sv"), clean)
 }

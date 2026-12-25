@@ -38,14 +38,14 @@ module lacore_top (
         pc <= pc + 6'd1;
       end else if (ir[31:22] == 10'b0010100110) begin
         // ST.W rd, rj, si12
-        logic [31:0] ea; ea = r[rj] + {{20{ir[21]}}, ir[21:10]};
-        dmem[ea[7:2]] <= r[rd];
+        logic [5:0] widx; widx = r[rj][7:2] + ir[17:12];
+        dmem[widx] <= r[rd];
         pc <= pc + 6'd1;
       end else if (ir[31:22] == 10'b0010100010) begin
         // LD.W rd, rj, si12
-        logic [31:0] ea; ea = r[rj] + {{20{ir[21]}}, ir[21:10]};
-        if (rd != 0) r[rd] <= dmem[ea[7:2]];
-        result_o <= dmem[ea[7:2]];
+        logic [5:0] widx; widx = r[rj][7:2] + ir[17:12];
+        if (rd != 0) r[rd] <= dmem[widx];
+        result_o <= dmem[widx];
         pc <= pc + 6'd1;
       end else if (ir[31:15] == 17'b00000000001010100) begin
         // BREAK
