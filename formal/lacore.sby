@@ -1,12 +1,16 @@
 [options]
-mode bmc
-depth 12
+mode prove
+
 [engines]
-smtbmc bitwuzla
+abc pdr
+
 [script]
 read -formal -sv LaCoreChisel.sv
+read -formal -sv LaCoreTile.sv
 read -formal -sv lacore_sva.sv
 prep -top lacore_sva
+
 [files]
 ../rtl/LaCoreChisel.sv
+../rtl/LaCoreTile.sv
 lacore_sva.sv
